@@ -1,6 +1,7 @@
 import time
 
 import streamlit as st
+import asyncio
 
 from core.ftypes import safe_product, validate_order
 from core.frp import create_store_bus
@@ -13,6 +14,10 @@ from core.transforms import (
     by_tag,
     load_seed,
     total_sales,
+)
+from core.async_analytics import (
+    build_full_report,
+    sales_by_day,
 )
 
 st.set_page_config(
@@ -407,6 +412,40 @@ elif menu == "Async/FRP":
     ]
     st.dataframe(carts_view, use_container_width=True)
 
+    st.divider()
+
+    st.subheader("Лабораторная №8 — асинхронная агрегация")
+
+    st.write(
+        "Продажи по дням считаются параллельно. "
+        "В расчёт входят только оплаченные заказы."
+    )
+
+    if st.button("Посчитать продажи по дням"):
+        report_days = sorted({
+            order.ts[:10] for order in orders
+        })
+
+        with st.spinner("Выполняется расчёт..."):
+            result = asyncio.run(
+                sales_by_day(
+                    list(orders),
+                    report_days,
+                )
+            )
+
+        st.dataframe(
+            [
+                {
+                    "День": day,
+                    "Продажи": f"{total / 100:.2f} ₽",
+                }
+                for day, total in result.items()
+            ],
+            use_container_width=True,
+        )
+
+
 
 elif menu == "Services / Daily Report":
     st.header("Лабораторная №7 — композиция и сервисы")
@@ -461,6 +500,79 @@ elif menu == "Services / Daily Report":
 
 elif menu == "Reports":
     st.header("Reports")
+
+
+    st.subheader("Полный отчёт — Лабораторная №8")
+
+    lab8_k = st.slider(
+        "Количество позиций в рейтинге",
+        min_value=1,
+        max_value=10,
+        value=5,
+        key="lab8_top_k",
+    )
+
+    if st.button("Сформировать полный отчёт"):
+        with st.spinner("Анализируем данные..."):
+            report = asyncio.run(
+                build_full_report(
+                    orders,
+                    products,
+                    users,
+                    top_k=lab8_k,
+                )
+            )
+
+            st.session_state.lab8_report = report
+
+    if "lab8_report" in st.session_state:
+        report = st.session_state.lab8_report
+
+        st.metric(
+            "Общие продажи",
+            f"{report['total_sales'] / 100:.2f} ₽",
+        )
+
+        st.subheader("Продажи по дням")
+
+        st.dataframe([
+            {
+                "День": day,
+                "Продажи": f"{total / 100:.2f} ₽",
+            }
+            for day, total in report["sales_by_day"].items()
+        ])
+
+        st.subheader("Продажи по пользователям")
+
+        st.dataframe([
+            {
+                "Пользователь": user_id,
+                "Продажи": f"{total / 100:.2f} ₽",
+            }
+            for user_id, total in report["sales_by_user"].items()
+        ])
+
+        st.subheader("Top Users")
+
+        st.dataframe([
+            {
+                "Пользователь": user_id,
+                "Сумма заказов": f"{total / 100:.2f} ₽",
+            }
+            for user_id, total in report["top_users"]
+        ])
+
+        st.subheader("Top Products")
+
+        st.dataframe([
+            {
+                "Товар": product.title,
+                "Цена": f"{product.price / 100:.2f} ₽",
+            }
+            for product in report["top_products"]
+        ])
+
 
     st.subheader("Top Products (cached)")
 
